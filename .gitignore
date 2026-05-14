@@ -1,0 +1,23 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info/
+
+# Virtual environment
+.venv/
+
+# Graperoot
+.dual-graph/
+.claude/
+CLAUDE.md
+
+# Others
+.DS_Store
+.ipynb_checkpoints/
+data/
+tests/
+.env
+READMELATER.md

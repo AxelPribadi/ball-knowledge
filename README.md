@@ -22,8 +22,8 @@ Copy `.env.example` to `.env` and fill in the data paths:
 
 ```bash
 BRONZE_DIR=data/bronze
-SILVER_DIR=data/silver/silver.duckdb
-GOLD_DIR=data/gold/gold.duckdb
+SILVER_DIR=data/silver.duckdb
+GOLD_DIR=data/gold.duckdb
 ```
 
 ## Project Structure

@@ -1,0 +1,5 @@
+{
+  "leagues": ["EPL", "La_liga", "Bundesliga", "Serie_A", "Ligue_1", "RFPL"],
+  "season": 2025,
+  "schedule_time": "08:00"
+}

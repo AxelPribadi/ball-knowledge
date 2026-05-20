@@ -20,11 +20,14 @@ dependencies = [
     "pandas>=3.0.3",
     "fastapi>=0.115.0",
     "uvicorn>=0.34.0",
+    "schedule>=1.2.0",
 ]
 
 [project.scripts]
-pipeline = "src.pipeline:main"
+pipeline          = "src.orchestrator.pipeline:main"
 scrape-controller = "src.controller:app"
+orchestrate       = "src.orchestrator:main"
+scheduler         = "src.orchestrator.scheduler:main"
 
 [build-system]
 requires = ["hatchling"]

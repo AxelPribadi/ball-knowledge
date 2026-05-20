@@ -9,10 +9,12 @@ GOLD_PATH = os.getenv("GOLD_DIR")
 
 
 def connect_silver() -> duckdb.DuckDBPyConnection:
+    """Open a read-write connection to the silver DuckDB file."""
     return duckdb.connect(SILVER_PATH)
 
 
 def connect_gold() -> duckdb.DuckDBPyConnection:
+    """Open a read-write connection to the gold DuckDB file."""
     return duckdb.connect(GOLD_PATH)
 
 

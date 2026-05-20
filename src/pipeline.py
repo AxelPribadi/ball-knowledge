@@ -1,3 +1,9 @@
+"""Pipeline orchestrator: silver → gold.
+
+Entry point: `uv run pipeline` (defined in pyproject.toml [project.scripts]).
+Skips the gold transform if silver produced zero new records.
+"""
+
 import logging
 import sys
 import time

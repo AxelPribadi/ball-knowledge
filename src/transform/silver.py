@@ -15,6 +15,8 @@ BRONZE_FAILED = BRONZE_DIR / "failed"
 
 
 def create_schema(conn) -> None:
+    """Create silver tables and views if they don't already exist."""
+    
     conn.execute("""
         CREATE TABLE IF NOT EXISTS matches (
             match_id    VARCHAR PRIMARY KEY,
@@ -92,6 +94,12 @@ def create_schema(conn) -> None:
 
 
 def load_bronze_records() -> list[dict]:
+    """Read all JSON files from bronze/raw/ and return them as a flat list of match records.
+
+    Each file is moved to processed/ on success or failed/ on parse error.
+    Returns a list where each element is one match dict (match_id, match_info, team sheets).
+    """
+
     BRONZE_PROCESSED.mkdir(parents=True, exist_ok=True)
     BRONZE_FAILED.mkdir(parents=True, exist_ok=True)
 
@@ -109,6 +117,12 @@ def load_bronze_records() -> list[dict]:
 
 
 def upsert_match(conn, record: dict) -> None:
+    """Write one match record into silver tables using INSERT OR REPLACE.
+
+    Inserts the match row, both teams, all players, and all per-player stats.
+    Raises ValueError if the match has no score (only completed matches belong in silver).
+    """
+
     info = record["match_info"]
     date = datetime.strptime(info["date"], "%B %d %Y").date()
 
@@ -160,6 +174,8 @@ def upsert_match(conn, record: dict) -> None:
 
 
 def run() -> int:
+    """Build Silver layer (bronze -> silver)"""
+
     conn = connect_silver()
     create_schema(conn)
 

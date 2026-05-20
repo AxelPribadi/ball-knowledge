@@ -1,3 +1,25 @@
+"""Playwright scrapers for understat.com.
+
+Scrapes match fixtures from league calendar pages and detailed per-match
+player stats. All async functions drive a headless Chromium browser.
+
+Typical call chain:
+    scrape_gameweek(url)
+        └─ fetch_gameweek_fixtures(url)   # navigate calendar → fixture list
+        └─ fetch_gameweek_matches(...)    # visit each match page → stat rows
+               └─ fetch_match_page(url)  # one match → (match_info, lineups)
+
+  ┌───────────────────┬───────────────────────────────────────────────────────────────────────────────────────────┐
+  │      Prefix       │                                           Role                                            │
+  ├───────────────────┼───────────────────────────────────────────────────────────────────────────────────────────┤
+  │ scrape_           │ top-level orchestrator only (scrape_gameweek)                                             │
+  ├───────────────────┼───────────────────────────────────────────────────────────────────────────────────────────┤
+  │ fetch_            │ browser/network calls (fetch_gameweek_fixtures, fetch_gameweek_matches, fetch_match_page) │
+  ├───────────────────┼───────────────────────────────────────────────────────────────────────────────────────────┤
+  │ parse_ / extract_ │ pure HTML parsing, no I/O                                                                 │
+  └───────────────────┴───────────────────────────────────────────────────────────────────────────────────────────┘
+"""
+
 import re
 import asyncio
 from bs4 import BeautifulSoup
@@ -5,13 +27,12 @@ from playwright.async_api import async_playwright
 
 
 def extract_match_info(title: str) -> dict:
-    """
-    Extract title from playwright  title = await page.title()
-    Expected Title Format: [home_team] [home_score] - [away_score] [away_team] ([date]) | [league] | [season] | xG | Understat.com
+    """Parse a match page <title> string into structured match info.
 
-    Output Format:
-    { "date", "home_team", "away_team", "home_score", "away_score", }
+    Expected format: "{home} {hs} - {as} {away} ({date}) | ... | Understat.com"
+    Returns: {"date", "home_team", "away_team", "home_score", "away_score"}
     """
+
     m = re.match(r"^(.+?) (\d+) - (\d+) (.+?) \((.+?)\)", title)
     if not m:
         raise ValueError(f"Could not parse match title: {title!r}")
@@ -25,12 +46,19 @@ def extract_match_info(title: str) -> dict:
 
 def parse_stat_cell(cell):
     """Get the base xG/xA value, stripping the <sup> diff."""
+
     sup = cell.find("sup")
     if sup:
         sup.extract()
     return cell.get_text(strip=True)
 
 def parse_roster(roster_html):
+    """Parse the #match-rosters table HTML into a list of player stat dicts.
+
+    Each dict contains: player_id, player, pos, min, sh, g, kp, a, xG, xA.
+    Skips the table-total summary row.
+    """
+
     soup = BeautifulSoup(roster_html, "lxml")
     table = soup.find("table")
 
@@ -54,7 +82,15 @@ def parse_roster(roster_html):
         })
     return lineup
 
-async def scrape_match_page(match_url: str):
+async def fetch_match_page(match_url: str):
+    """Scrape a single match page for match info and both team lineups.
+
+    Clicks the away-team label to reveal the away roster (understat renders
+    only one team at a time behind a toggle).
+
+    Returns: (match_info dict, home_lineup list, away_lineup list)
+    """
+
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=True)
         page = await browser.new_page()
@@ -89,6 +125,12 @@ def parse_xg(xg_span):
         return None
 
 def parse_match_cards(match_card_elements):
+    """Parse a list of .calendar-game elements into match card dicts.
+
+    Each dict: {match_id, home: {team, score, xg}, away: {team, score, xg}, is_result}.
+    score/xg are None for fixtures that haven't been played yet.
+    """
+
     matches = []
     for game in match_card_elements:
         home_div = game.find("div", class_="block-home")
@@ -139,13 +181,22 @@ def parse_match_cards(match_card_elements):
         })
     return matches
 
-async def fetch_gameweek_fixtures(url):
+async def fetch_gameweek_fixtures(url, prev_week: bool = True):
+    """Navigate to the league calendar page and return fixtures for a week.
+
+    If prev_week is True (default), clicks 'prev week' once to get the most
+    recently completed block. If False, reads the current calendar view as-is.
+
+    Returns: list of {date, games: [match card dicts]}
+    """
+
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=True)
         page = await browser.new_page()
         await page.goto(url)
 
-        await page.get_by_role("button", name="prev week").click()
+        if prev_week:
+            await page.get_by_role("button", name="prev week").click()
         await page.wait_for_selector(".calendar-date-container")
 
         content = await page.content()
@@ -171,7 +222,13 @@ async def fetch_gameweek_fixtures(url):
 
     return match_days
 
-async def scrape_gameweek_matches(match_days):
+async def fetch_gameweek_matches(match_days):
+    """Visit each completed match page and collect full player stats.
+
+    Skips fixtures where is_result is False (upcoming matches).
+    Returns: list of {match_id, match_info, home_team_sheet, away_team_sheet}
+    """
+
     matches = []
     for match_day in match_days:
         print(f"Matchday: {match_day['date']}")
@@ -183,7 +240,7 @@ async def scrape_gameweek_matches(match_days):
             match_id = game["match_id"]
             match_url = f"https://understat.com/match/{match_id}"
 
-            match_info, home_lineup, away_lineup = await scrape_match_page(match_url)
+            match_info, home_lineup, away_lineup = await fetch_match_page(match_url)
 
             matches.append({"match_id": match_id, "match_info": match_info, "home_team_sheet": home_lineup, "away_team_sheet": away_lineup})
 
@@ -191,9 +248,11 @@ async def scrape_gameweek_matches(match_days):
 
     return matches
 
-async def scrape_gameweek(url):
-    match_days = await fetch_gameweek_fixtures(url)
-    return await scrape_gameweek_matches(match_days)
+async def scrape_gameweek(url, prev_week: bool = True):
+    """Fetch fixtures for a week and scrape all completed matches."""
+
+    match_days = await fetch_gameweek_fixtures(url, prev_week=prev_week)
+    return await fetch_gameweek_matches(match_days)
 
 
 if __name__ == "__main__":

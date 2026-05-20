@@ -2,6 +2,8 @@ from src.utils.db_engine import connect_pipeline
 
 
 def create_gold_schema(conn) -> None:
+    """Create gold tables if they don't already exist."""
+
     conn.execute("""
         CREATE TABLE IF NOT EXISTS gold.team_season_stats (
             team_name       VARCHAR,
@@ -20,6 +22,7 @@ def create_gold_schema(conn) -> None:
             PRIMARY KEY (team_name, league, season)
         )
     """)
+
     conn.execute("""
         CREATE TABLE IF NOT EXISTS gold.player_season_stats (
             player_id       VARCHAR,
@@ -41,6 +44,8 @@ def create_gold_schema(conn) -> None:
 
 
 def build_team_season_stats(conn) -> None:
+    """Rebuild team_season_stats from scratch for all leagues and seasons in silver."""
+
     conn.execute("DELETE FROM gold.team_season_stats")
     conn.execute("""
         INSERT INTO gold.team_season_stats
@@ -84,6 +89,8 @@ def build_team_season_stats(conn) -> None:
 
 
 def build_player_season_stats(conn) -> None:
+    """Rebuild player_season_stats from scratch for all leagues and seasons in silver."""
+
     conn.execute("DELETE FROM gold.player_season_stats")
     conn.execute("""
         INSERT INTO gold.player_season_stats
@@ -108,6 +115,8 @@ def build_player_season_stats(conn) -> None:
 
 
 def run() -> None:
+    """Build Gold layer (silver -> gold)"""
+
     conn = connect_pipeline()
     create_gold_schema(conn)
     build_team_season_stats(conn)

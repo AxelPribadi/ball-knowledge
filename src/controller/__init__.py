@@ -14,7 +14,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, StreamingResponse
 
-from src.ingest.bronze import ingest_gameweek
+from src.ingest.bronze import ingest
 
 app = FastAPI()
 _executor = ThreadPoolExecutor(max_workers=1)
@@ -42,30 +42,19 @@ async def scrape_endpoint(
 ):
     async def event_stream():
         url = f"https://understat.com/league/{league}/{season}"
-
-        if mode == "all_time":
-            gameweeks = list(range(gw_from, gw_to + 1))
-            prev_week = True
-            label = f"GW{gw_from}–{gw_to}"
-        else:
-            gameweeks = [gw_to]
-            prev_week = mode != "this_week"
-            label = "this week" if mode == "this_week" else "last week"
-
-        total = len(gameweeks)
-        yield _sse("info", f"Starting {league} {season} — {label} ({total} gameweek(s))")
-
         loop = asyncio.get_event_loop()
 
-        for i in range(1, total + 1):
-            yield _sse("progress", f"[{i}/{total}] Scraping …")
-            try:
-                await loop.run_in_executor(
-                    _executor, lambda: ingest_gameweek(url, prev_week=prev_week)
-                )
-                yield _sse("success", f"[{i}/{total}] Stored")
-            except Exception as exc:
-                yield _sse("error", f"[{i}/{total}] Failed: {exc}")
+        timeframe_map = {"last_week": 0, "this_week": 1, "all_time": 2}
+        timeframe = timeframe_map.get(mode, 0)
+        label_map = {0: "last week", 1: "this week", 2: "all time"}
+
+        yield _sse("info", f"Starting {league} {season} — {label_map[timeframe]}")
+        yield _sse("progress", "Scraping …")
+        try:
+            await loop.run_in_executor(_executor, lambda: ingest(url, timeframe))
+            yield _sse("success", "Stored")
+        except Exception as exc:
+            yield _sse("error", f"Failed: {exc}")
 
         yield _sse("done", "Done.", done=True)
 

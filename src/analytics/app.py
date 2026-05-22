@@ -9,26 +9,27 @@ app = dash.Dash(__name__, title="Ball Knowledge")
 
 
 def _leagues_and_seasons():
-    conn = connect_gold()
-    rows = conn.execute("""
-        SELECT DISTINCT league, season FROM team_season_stats ORDER BY league, season
-    """).fetchall()
-    conn.close()
+    try:
+        conn = connect_gold()
+        rows = conn.execute("""
+            SELECT DISTINCT league, season FROM team_season_stats ORDER BY league, season
+        """).fetchall()
+        conn.close()
+    except Exception:
+        return [], []
     leagues = sorted({r[0] for r in rows})
     seasons = sorted({r[1] for r in rows}, reverse=True)
     return leagues, seasons
 
 
-leagues, seasons = _leagues_and_seasons()
-
 app.layout = html.Div([
+    dcc.Interval(id="init", interval=1, max_intervals=1),
+
     html.H1("Ball Knowledge", style={"fontFamily": "sans-serif", "marginBottom": "8px"}),
 
     html.Div([
-        dcc.Dropdown(leagues, leagues[0] if leagues else None, id="league-filter",
-                     placeholder="League", style={"width": "200px"}),
-        dcc.Dropdown(seasons, seasons[0] if seasons else None, id="season-filter",
-                     placeholder="Season", style={"width": "150px", "marginLeft": "12px"}),
+        dcc.Dropdown(id="league-filter", placeholder="League", style={"width": "200px"}),
+        dcc.Dropdown(id="season-filter", placeholder="Season", style={"width": "150px", "marginLeft": "12px"}),
     ], style={"display": "flex", "alignItems": "center", "marginBottom": "24px"}),
 
     html.Div([
@@ -41,6 +42,23 @@ app.layout = html.Div([
         html.Div(dcc.Graph(id="player-xg-chart"), style={"width": "48%", "marginLeft": "4%"}),
     ], style={"display": "flex"}),
 ], style={"maxWidth": "1400px", "margin": "0 auto", "padding": "24px", "fontFamily": "sans-serif"})
+
+
+@app.callback(
+    Output("league-filter", "options"),
+    Output("league-filter", "value"),
+    Output("season-filter", "options"),
+    Output("season-filter", "value"),
+    Input("init", "n_intervals"),
+)
+def init_filters(_):
+    leagues, seasons = _leagues_and_seasons()
+    return (
+        [{"label": l, "value": l} for l in leagues],
+        leagues[0] if leagues else None,
+        [{"label": s, "value": s} for s in seasons],
+        seasons[0] if seasons else None,
+    )
 
 
 @app.callback(

@@ -11,7 +11,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse, StreamingResponse
 
 from src.ingest.bronze import ingest
@@ -36,16 +36,17 @@ async def index():
 async def scrape_endpoint(
     league: str,
     season: int,
-    gw_from: int = 1,
-    gw_to: int = 38,
     mode: str = "last_week",
 ):
+    _TIMEFRAME_MAP = {"last_week": 0, "this_week": 1, "all_time": 2}
+    if mode not in _TIMEFRAME_MAP:
+        raise HTTPException(status_code=400, detail=f"invalid mode {mode!r}; expected one of {list(_TIMEFRAME_MAP)}")
+
     async def event_stream():
         url = f"https://understat.com/league/{league}/{season}"
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
 
-        timeframe_map = {"last_week": 0, "this_week": 1, "all_time": 2}
-        timeframe = timeframe_map.get(mode, 0)
+        timeframe = _TIMEFRAME_MAP[mode]
         label_map = {0: "last week", 1: "this week", 2: "all time"}
 
         yield _sse("info", f"Starting {league} {season} — {label_map[timeframe]}")

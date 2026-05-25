@@ -1,6 +1,8 @@
 # ball-knowledge
 
-An end-to-end football analytics pipeline that scrapes per-gameweek match statistics from [Understat](https://understat.com), transforms them through a medallion architecture (Bronze → Silver → Gold), and surfaces insights through an interactive Dash dashboard.
+An end-to-end football analytics pipeline that scrapes per-match statistics from [Understat](https://understat.com), processes them through a medallion architecture (Bronze → Silver → Gold), and surfaces insights through an interactive dashboard.
+
+Covers EPL, La Liga, Bundesliga, Serie A, Ligue 1, and RFPL. Tracks goals, assists, xG, and xA at both team and player level across full seasons.
 
 ## Architecture
 
@@ -10,24 +12,64 @@ Data flows in one direction: scrape → store → transform → serve.
 
 ```
 understat.com
-     │  Playwright browser automation
+     │  Playwright headless Chromium + BeautifulSoup
      ▼
- Bronze layer          data/bronze/raw/*.json
+ Bronze layer          data/bronze/raw/*.json        (raw match records)
      │  DuckDB upserts
      ▼
- Silver layer          data/silver.duckdb     (matches, players, player stats)
-     │  Aggregations
+ Silver layer          data/silver.duckdb            (matches, players, per-match stats)
+     │  SQL aggregations
      ▼
- Gold layer            data/gold.duckdb       (team season stats, player season stats)
+ Gold layer            data/gold.duckdb              (team season stats, player season stats)
      │
      ▼
  Dash dashboard        http://localhost:8050
 ```
 
-Two control surfaces sit above this pipeline:
+Two control surfaces sit above the pipeline:
 
-- **Orchestrator** (`src/orchestrator/`) — automated weekly run covering all configured leagues
-- **Scrape Controller** (`src/controller/`) — manual web UI for ad-hoc scrapes (backfills, single leagues)
+- **Orchestrator** (`src/orchestrator/`) — automated weekly run over all configured leagues
+- **Scrape Controller** (`src/controller/`) — ad-hoc web UI for backfills and single-league runs, with live SSE progress streaming
+
+## Tech Stack
+
+| Layer | Tool |
+|---|---|
+| Browser automation | Playwright (headless Chromium) |
+| HTML parsing | BeautifulSoup + lxml |
+| Storage & transforms | DuckDB (file-embedded, no server) |
+| API / streaming | FastAPI + Server-Sent Events |
+| Dashboard | Dash + Plotly |
+| Dependency management | uv |
+| Scheduling | schedule |
+
+## Data Model
+
+### Bronze
+
+Raw JSON files in `data/bronze/raw/`. Each file is a dict of match records keyed by `match_id`. After a successful silver load, files move to `processed/`; on error they move to `failed/`.
+
+### Silver (`data/silver.duckdb`)
+
+Normalized relational tables. Only completed matches reach silver — fixtures with no score are rejected at load time.
+
+| Table | Key columns |
+|---|---|
+| `matches` | `match_id`, `date`, `home_team`, `away_team`, `home_score`, `away_score`, `result`, `league`, `season`, `gameweek` |
+| `teams` | `team_name` |
+| `players` | `player_id`, `player_name` |
+| `match_player_stats` | `match_id`, `player_id`, `team_name`, `is_home`, `is_starter`, `minutes_played`, `goals`, `assists`, `xG`, `xA`, `shots`, `key_passes` |
+
+`v_team_match_stats` is a view over `matches` that presents one row per team per match, flipping `goals_scored`/`goals_conceded` for the away side.
+
+### Gold (`data/gold.duckdb`)
+
+Season-level aggregates rebuilt from scratch on each pipeline run.
+
+| Table | Key columns |
+|---|---|
+| `team_season_stats` | `team_name`, `league`, `season`, `games`, `wins`, `draws`, `losses`, `goals_scored`, `goals_conceded`, `goal_diff`, `points`, `xG`, `xGA` |
+| `player_season_stats` | `player_id`, `player_name`, `league`, `season`, `games`, `starts`, `minutes`, `goals`, `assists`, `xG`, `xA`, `shots`, `key_passes` |
 
 ## Prerequisites
 
@@ -36,13 +78,12 @@ Two control surfaces sit above this pipeline:
 
 ## Getting Started
 
-Install dependencies and set up the environment:
 ```bash
 uv sync
 uv run playwright install chromium
 ```
 
-Copy `.env.example` to `.env` and fill in the data paths:
+Copy `.env.example` to `.env`:
 
 ```bash
 BRONZE_DIR=data/bronze
@@ -56,19 +97,19 @@ GOLD_DIR=data/gold.duckdb
 ball-knowledge/
 ├── src/
 │   ├── ingest/
-│   │   ├── bronze.py        # ingest entry point — ingest(url, timeframe) for all scrape modes
-│   │   ├── scraper.py       # Playwright browser automation + HTML parsing (root: scrape_understat)
+│   │   ├── bronze.py        # ingest entry point — ingest(url, timeframe)
+│   │   ├── scraper.py       # Playwright + BeautifulSoup scraper (root: scrape_understat)
 │   │   └── storer.py        # writes raw JSON to data/bronze/raw/
 │   ├── transform/
-│   │   ├── silver.py        # DuckDB schema creation and upserts (bronze → silver)
+│   │   ├── silver.py        # schema creation + upserts (bronze → silver)
 │   │   └── gold.py          # season-level aggregations (silver → gold)
 │   ├── analytics/
 │   │   └── app.py           # Dash dashboard (standings, xG charts)
 │   ├── orchestrator/
-│   │   ├── pipeline.py      # silver → gold transform runner
+│   │   ├── pipeline.py      # silver → gold runner
 │   │   ├── __init__.py      # full weekly run: scrape → silver → gold
 │   │   ├── scheduler.py     # long-running weekly trigger
-│   │   └── config.json      # orchestration configuration (leagues, season, time)
+│   │   └── config.json      # leagues, season, schedule_time
 │   ├── controller/
 │   │   ├── __init__.py      # FastAPI app — SSE scrape endpoint
 │   │   └── static/
@@ -77,9 +118,9 @@ ball-knowledge/
 │       └── db_engine.py     # DuckDB connection helpers
 ├── data/
 │   ├── bronze/
-│   │   ├── raw/             # unprocessed JSON files (scraped content)
+│   │   ├── raw/             # scraped JSON (pending load)
 │   │   ├── processed/       # moved here after successful load
-│   │   └── failed/          # moved here on load error
+│   │   └── failed/          # moved here on error
 │   ├── silver.duckdb
 │   └── gold.duckdb
 └── pyproject.toml
@@ -87,15 +128,15 @@ ball-knowledge/
 
 ## Usage
 
-### Scheduled Job (cron job)
+### Scheduled Weekly Run
 
-Start the scheduler to run the full pipeline every Monday at 08:00:
+Start the scheduler — runs the full pipeline every Monday at `schedule_time`:
 
 ```bash
 uv run scheduler
 ```
 
-Configure which leagues and season to scrape in `src/orchestrator/config.json`:
+Configure leagues, season, and run time in `src/orchestrator/config.json`:
 
 ```json
 {
@@ -111,37 +152,37 @@ To trigger a one-shot run immediately:
 uv run orchestrate
 ```
 
-### Manual Scraping (Scrape Controller)
+### Scrape Controller (Ad-hoc)
 
-Launch the web control panel to scrape specific leagues, seasons, or gameweek ranges on demand:
+Launch the web control panel for backfills or single-league runs:
 
 ```bash
 uvicorn src.controller:app --port 8001
 ```
 
-Opens at `http://localhost:8001`. Select a league, season, and mode, then click **Scrape** — progress streams live.
+Opens at `http://localhost:8001`. Choose a league, season, and timeframe, then click **Scrape** — progress streams live over Server-Sent Events.
 
 | Mode | Timeframe | Description |
 |---|---|---|
-| last_week | 0 | Most recently completed gameweek |
-| this_week | 1 | Current calendar view |
-| all_time | 2 | Every available gameweek |
+| `last_week` | 0 | Most recently completed gameweek |
+| `this_week` | 1 | Current calendar view |
+| `all_time` | 2 | Every available gameweek (full backfill) |
 
 ### Transform Only
 
-Run the silver → gold pipeline against whatever is already in `bronze/raw/`:
+Run silver → gold against whatever is already in `bronze/raw/`:
 
 ```bash
 uv run pipeline
 ```
 
-### Analytics Dashboard
+### Dashboard
 
 ```bash
 uv run python -m src.analytics.app
 ```
 
-Opens at `http://localhost:8050` — league standings, xG vs goals scatter, top scorers, and player xG charts. Filter by league and season via the dropdowns.
+Opens at `http://localhost:8050`. Filter by league and season — league standings with xG/xGA columns, xG vs goals scatter at team and player level, and top scorers ranked by goals with xG coloring.
 
 ## License
 

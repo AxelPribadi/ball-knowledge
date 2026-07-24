@@ -21,13 +21,14 @@ dependencies = [
     "fastapi>=0.115.0",
     "uvicorn>=0.34.0",
     "schedule>=1.2.0",
+    "loguru>=0.7.3",
 ]
 
 [project.scripts]
-pipeline          = "src.orchestrator.pipeline:main"
-scrape-controller = "src.controller:app"
-orchestrate       = "src.orchestrator:main"
-scheduler         = "src.orchestrator.scheduler:main"
+pipeline    = "src.orchestrator.pipeline:main"
+orchestrate = "src.orchestrator:main"
+scheduler   = "src.orchestrator.scheduler:main"
+controller  = "src.controller:main"
 
 [build-system]
 requires = ["hatchling"]

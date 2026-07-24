@@ -2,6 +2,7 @@ import json
 from datetime import datetime
 from pathlib import Path
 from dotenv import load_dotenv
+from loguru import logger
 import os
 
 load_dotenv()
@@ -33,7 +34,7 @@ def store_gameweek(matches: list, league: str, season: str):
     with open(path, "w") as f:
         json.dump(matches_by_id, f, indent=2)
 
-    print(f"Stored {len(matches_by_id)} matches → {path}")
+    logger.info(f"Stored {len(matches_by_id)} matches → {path}")
 
 if __name__ == "__main__":
     data = [

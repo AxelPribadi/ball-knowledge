@@ -28,6 +28,7 @@ scrape_understat(url, scrape_timeframe)
 import re
 import asyncio
 from bs4 import BeautifulSoup
+from loguru import logger
 from playwright.async_api import async_playwright
 
 
@@ -198,34 +199,36 @@ async def fetch_match(match_url: str):
 
         except Exception as e:
             last_exc = e
-            print(f"fetch_match attempt {attempt + 1} failed for {match_url}: {e}")
+            logger.warning(f"fetch_match attempt {attempt + 1} failed for {match_url}: {e}")
 
     raise last_exc
 
 
-async def fetch_matches(match_days):
+async def fetch_matches(match_days, emit=None):
     """Visit each completed match page and collect full player stats.
 
     Skips fixtures where is_result is False (upcoming matches).
     Returns: list of {match_id, match_info, home_team_sheet, away_team_sheet}
     """
 
+    total = sum(1 for md in match_days for g in md["games"] if g["is_result"])
     matches = []
+    i = 0
     for match_day in match_days:
-        print(f"Matchday: {match_day['date']}")
-
         for game in match_day["games"]:
             if not game["is_result"]:
                 continue
 
+            i += 1
             match_id = game["match_id"]
             match_url = f"https://understat.com/match/{match_id}"
 
             match_info, home_lineup, away_lineup = await fetch_match(match_url)
-
+            match_info["gameweek"] = match_day.get("gameweek")
             matches.append({"match_id": match_id, "match_info": match_info, "home_team_sheet": home_lineup, "away_team_sheet": away_lineup})
 
-            print(f"{match_url} Home: {game['home']['team']} Away: {game['away']['team']}")
+            if emit:
+                emit("progress", f"Scraping ({i}/{total})")
 
     return matches
 
@@ -243,11 +246,14 @@ async def fetch_fixtures(url: str, timeframe: int = 0):
     match_weeks = []
 
     async with async_playwright() as p:
+        browser = None
         try:
             browser = await p.chromium.launch(headless=True)
             page = await browser.new_page()
             await page.goto(url)
             await page.wait_for_selector(".calendar-date-container")
+            await page.get_by_text("Off", exact=True).click()
+            await page.wait_for_timeout(100)
 
             if timeframe == 0:
                 await page.get_by_role("button", name="prev week").click()
@@ -261,25 +267,23 @@ async def fetch_fixtures(url: str, timeframe: int = 0):
                 i = 0
                 while True:
                     match_weeks.append(await page.content())
-                    print(f"Scraped page {i}")
+                    logger.info(f"Scraped page {i}")
                     i += 1
 
                     prev_button = page.get_by_role("button", name="prev week")
                     if await prev_button.get_attribute("disabled") is not None:
-                        print("Reached the first gameweek")
+                        logger.info("Reached the first gameweek")
                         break
 
                     await prev_button.click()
                     await page.wait_for_selector(".calendar-date-container")
 
-        except Exception as e:
-            return e
-
         finally:
-            await browser.close()
+            if browser:
+                await browser.close()
 
     match_days = []
-    for content in match_weeks:
+    for page_idx, content in enumerate(match_weeks):
         soup = BeautifulSoup(content, "lxml")
         for day_container in soup.find_all("div", class_="calendar-date-container"):
             date_element = day_container.find("div", class_="calendar-date")
@@ -289,18 +293,20 @@ async def fetch_fixtures(url: str, timeframe: int = 0):
             if games:
                 match_days.append({
                     "date": date_element.get_text(strip=True),
-                    "games": games
+                    "games": games,
+                    "page_idx": page_idx,  # 0 = most recent page
                 })
 
     return match_days
 
 
-async def scrape_understat(url: str, timeframe: int = 0):
+async def scrape_understat(url: str, timeframe: int = 0, emit=None):
     """Root entry point for all scraping actions.
 
     Args:
         url:       League URL, e.g. "https://understat.com/league/EPL/2025".
         timeframe: 0 = last week, 1 = this week, 2 = all time.
+        emit:      Optional callback(type_, log) for progress reporting.
 
     Returns: list of {match_id, match_info, home_team_sheet, away_team_sheet}
     """
@@ -311,7 +317,13 @@ async def scrape_understat(url: str, timeframe: int = 0):
         raise ValueError(f"timeframe must be 0, 1, or 2; got {timeframe!r}")
 
     match_days = await fetch_fixtures(url, timeframe)
-    return await fetch_matches(match_days)
+
+    if timeframe == 2 and match_days:
+        total_weeks = max(md["page_idx"] for md in match_days) + 1
+        for md in match_days:
+            md["gameweek"] = total_weeks - md["page_idx"]  # oldest page → gameweek 1
+
+    return await fetch_matches(match_days, emit=emit)
 
 
 

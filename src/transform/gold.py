@@ -1,3 +1,5 @@
+from loguru import logger
+
 from src.utils.db_engine import connect_pipeline
 
 
@@ -122,7 +124,7 @@ def run() -> None:
     build_team_season_stats(conn)
     build_player_season_stats(conn)
     conn.close()
-    print("Gold layer built")
+    logger.info("Gold layer built")
 
 
 if __name__ == "__main__":

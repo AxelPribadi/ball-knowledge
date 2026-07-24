@@ -1,21 +1,21 @@
 """Long-running weekly scheduler. Entry point: `uv run scheduler`."""
 
-import logging
 import time
 
 import schedule
+from loguru import logger
 
 from src.orchestrator import load_config, run
-
-log = logging.getLogger(__name__)
+from src.utils.logging_config import setup_logging
 
 
 def main() -> None:
+    setup_logging()
     cfg = load_config()
     schedule_time: str = cfg.get("schedule_time", "08:00")
-    log.info("Scheduling weekly pipeline every Monday at %s", schedule_time)
+    logger.info(f"Scheduling weekly pipeline every Monday at {schedule_time}")
     schedule.every().monday.at(schedule_time).do(run)
-    log.info("Scheduler running — Ctrl-C to stop")
+    logger.info("Scheduler running — Ctrl-C to stop")
     while True:
         schedule.run_pending()
         time.sleep(60)

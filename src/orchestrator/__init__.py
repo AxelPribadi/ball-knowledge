@@ -6,16 +6,12 @@ Entry points:
 """
 
 import json
-import logging
 import time
 from pathlib import Path
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-    datefmt="%Y-%m-%d %H:%M:%S",
-)
-log = logging.getLogger(__name__)
+from loguru import logger
+
+from src.utils.logging_config import setup_logging
 
 _CONFIG_PATH = Path(__file__).parent / "config.json"
 
@@ -26,30 +22,31 @@ def load_config() -> dict:
 
 
 def run() -> None:
+    setup_logging()
     cfg = load_config()
     leagues: list[str] = cfg["leagues"]
     season: int = cfg["season"]
 
-    log.info("=== orchestrator start: %d league(s), season %s ===", len(leagues), season)
+    logger.info(f"=== orchestrator start: {len(leagues)} league(s), season {season} ===")
     t0 = time.monotonic()
 
-    from src.ingest.bronze import ingest_gameweek
+    from src.ingest.bronze import ingest
 
     for league in leagues:
         url = f"https://understat.com/league/{league}/{season}"
-        log.info("Ingesting %s %s ...", league, season)
+        logger.info(f"Ingesting {league} {season} ...")
         try:
-            ingest_gameweek(url, prev_week=True)
-            log.info("Ingested %s %s", league, season)
+            ingest(url, timeframe=0)
+            logger.info(f"Ingested {league} {season}")
         except Exception:
-            log.exception("Failed to ingest %s %s — skipping", league, season)
+            logger.exception(f"Failed to ingest {league} {season} — skipping")
 
     from src.orchestrator import pipeline
     exit_code = pipeline.main()
     if exit_code != 0:
-        log.error("Pipeline returned non-zero exit code: %s", exit_code)
+        logger.error(f"Pipeline returned non-zero exit code: {exit_code}")
 
-    log.info("=== orchestrator done in %.1fs ===", time.monotonic() - t0)
+    logger.info(f"=== orchestrator done in {time.monotonic() - t0:.1f}s ===")
 
 
 def main() -> None:

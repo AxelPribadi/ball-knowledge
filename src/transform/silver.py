@@ -3,6 +3,7 @@ import os
 from datetime import datetime
 from pathlib import Path
 from dotenv import load_dotenv
+from loguru import logger
 
 from src.utils.db_engine import connect_silver
 
@@ -111,7 +112,7 @@ def load_bronze_records() -> list[dict]:
             records.extend(data.values())
             path.rename(BRONZE_PROCESSED / path.name)
         except Exception as e:
-            print(f"Failed to load {path.name}: {e}")
+            logger.warning(f"Failed to load {path.name}: {e}")
             path.rename(BRONZE_FAILED / path.name)
     return records
 
@@ -144,7 +145,7 @@ def upsert_match(conn, record: dict) -> None:
         info["home_team"], info["away_team"],
         home_score, away_score,
         result,
-        info["league"], info["season"], info["gameweek"],
+        info["league"], info["season"], info.get("gameweek"),
     ])
 
     for team in [info["home_team"], info["away_team"]]:
@@ -169,7 +170,7 @@ def upsert_match(conn, record: dict) -> None:
                 p["min"], p["g"], p["a"],
                 p["xG"], p["xA"], p["sh"], p["kp"],
                 date,
-                info["league"], info["season"], info["gameweek"],
+                info["league"], info["season"], info.get("gameweek"),
             ])
 
 
@@ -184,7 +185,7 @@ def run() -> int:
         upsert_match(conn, record)
 
     conn.close()
-    print(f"Loaded {len(records)} matches into silver")
+    logger.info(f"Loaded {len(records)} matches into silver")
     return len(records)
 
 

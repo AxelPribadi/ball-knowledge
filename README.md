@@ -42,6 +42,7 @@ Two control surfaces sit above the pipeline:
 | Dashboard | Dash + Plotly |
 | Dependency management | uv |
 | Scheduling | schedule |
+| Logging | loguru (console + rotating file) |
 
 ## Data Model
 
@@ -89,6 +90,8 @@ Copy `.env.example` to `.env`:
 BRONZE_DIR=data/bronze
 SILVER_DIR=data/silver.duckdb
 GOLD_DIR=data/gold.duckdb
+LOG_LEVEL=INFO      # DEBUG | INFO | WARNING | ERROR
+LOG_DIR=logs        # rotating log files are written here
 ```
 
 ## Project Structure
@@ -115,7 +118,8 @@ ball-knowledge/
 │   │   └── static/
 │   │       └── index.html   # web control panel
 │   └── utils/
-│       └── db_engine.py     # DuckDB connection helpers
+│       ├── db_engine.py       # DuckDB connection helpers
+│       └── logging_config.py  # loguru setup — console + rotating file sinks
 ├── data/
 │   ├── bronze/
 │   │   ├── raw/             # scraped JSON (pending load)
@@ -123,6 +127,7 @@ ball-knowledge/
 │   │   └── failed/          # moved here on error
 │   ├── silver.duckdb
 │   └── gold.duckdb
+├── logs/                     # rotating log files (git-ignored)
 └── pyproject.toml
 ```
 
@@ -157,7 +162,7 @@ uv run orchestrate
 Launch the web control panel for backfills or single-league runs:
 
 ```bash
-uvicorn src.controller:app --port 8001
+uv run controller
 ```
 
 Opens at `http://localhost:8001`. Choose a league, season, and timeframe, then click **Scrape** — progress streams live over Server-Sent Events.
@@ -183,6 +188,15 @@ uv run python -m src.analytics.app
 ```
 
 Opens at `http://localhost:8050`. Filter by league and season — league standings with xG/xGA columns, xG vs goals scatter at team and player level, and top scorers ranked by goals with xG coloring.
+
+## Logging
+
+All entry points log through [loguru](https://github.com/Delgan/loguru), configured once in `src/utils/logging_config.py`. Two sinks are attached:
+
+- **Console** — colorized, human-readable output to stderr.
+- **File** — `logs/ball-knowledge.log`, rotated at 10 MB, kept 14 days, old files compressed to `.zip`.
+
+Both sinks honor `LOG_LEVEL` (default `INFO`) and write to `LOG_DIR` (default `logs/`). The file sink is process-safe (`enqueue=True`), so it works correctly with the background scrape executors in the controller and orchestrator.
 
 ## License
 

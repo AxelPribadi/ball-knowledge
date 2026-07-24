@@ -8,13 +8,18 @@ Run: uvicorn src.controller:app --reload --port 8001
 
 import asyncio
 import json
+import queue as _queue
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse, StreamingResponse
+from loguru import logger
 
 from src.ingest.bronze import ingest
+from src.utils.logging_config import setup_logging
+
+setup_logging()
 
 app = FastAPI()
 _executor = ThreadPoolExecutor(max_workers=1)
@@ -49,13 +54,41 @@ async def scrape_endpoint(
         timeframe = _TIMEFRAME_MAP[mode]
         label_map = {0: "last week", 1: "this week", 2: "all time"}
 
+        q = _queue.Queue()
+        _DONE = object()
+        exc_box = []
+
+        def emit(type_, log):
+            q.put((type_, log))
+
+        def run():
+            try:
+                ingest(url, timeframe, emit=emit)
+            except Exception as e:
+                logger.exception(f"Scrape failed for {league} {season} ({label_map[timeframe]})")
+                exc_box.append(e)
+            finally:
+                q.put(_DONE)
+
+        logger.info(f"Scrape requested: {league} {season} — {label_map[timeframe]}")
         yield _sse("info", f"Starting {league} {season} — {label_map[timeframe]}")
-        yield _sse("progress", "Scraping …")
-        try:
-            await loop.run_in_executor(_executor, lambda: ingest(url, timeframe))
+        loop.run_in_executor(_executor, run)
+
+        while True:
+            try:
+                event = q.get_nowait()
+            except _queue.Empty:
+                await asyncio.sleep(0.05)
+                continue
+            if event is _DONE:
+                break
+            type_, log = event
+            yield _sse(type_, log)
+
+        if exc_box:
+            yield _sse("error", f"Failed: {exc_box[0]}")
+        else:
             yield _sse("success", "Stored")
-        except Exception as exc:
-            yield _sse("error", f"Failed: {exc}")
 
         yield _sse("done", "Done.", done=True)
 
@@ -71,3 +104,8 @@ def _sse(type_: str, log: str, done: bool = False) -> str:
     if done:
         payload["done"] = True
     return f"data: {json.dumps(payload)}\n\n"
+
+
+def main():
+    import uvicorn
+    uvicorn.run("src.controller:app", port=8001, reload=False)

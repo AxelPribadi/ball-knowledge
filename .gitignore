@@ -1,6 +1,6 @@
 # Python-generated files
 __pycache__/
-*.py[oc]
+*.py[cod]
 build/
 dist/
 wheels/
@@ -8,6 +8,12 @@ wheels/
 
 # Virtual environment
 .venv/
+
+# Reflex
+.states
+.web
+assets/external/
+*.db
 
 # Graperoot
 .dual-graph/
@@ -18,7 +24,7 @@ CLAUDE.md
 .DS_Store
 .ipynb_checkpoints/
 data/
-tests/
+notebooks/
 .env
 logs/
 READMELATER.md

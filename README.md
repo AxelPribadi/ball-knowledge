@@ -23,7 +23,7 @@ understat.com
  Gold layer            data/gold.duckdb              (team season stats, player season stats)
      │
      ▼
- Dash dashboard        http://localhost:8050
+ Reflex dashboard      http://localhost:3000
 ```
 
 Two control surfaces sit above the pipeline:
@@ -39,7 +39,8 @@ Two control surfaces sit above the pipeline:
 | HTML parsing | BeautifulSoup + lxml |
 | Storage & transforms | DuckDB (file-embedded, no server) |
 | API / streaming | FastAPI + Server-Sent Events |
-| Dashboard | Dash + Plotly |
+| Dashboard | Reflex (Radix UI + Recharts) |
+| Text-to-SQL assistant | Anthropic Claude API |
 | Dependency management | uv |
 | Scheduling | schedule |
 | Logging | loguru (console + rotating file) |
@@ -92,6 +93,7 @@ SILVER_DIR=data/silver.duckdb
 GOLD_DIR=data/gold.duckdb
 LOG_LEVEL=INFO      # DEBUG | INFO | WARNING | ERROR
 LOG_DIR=logs        # rotating log files are written here
+ANTHROPIC_API_KEY=  # optional — enables the dashboard's Assistant tab
 ```
 
 ## Project Structure
@@ -106,8 +108,6 @@ ball-knowledge/
 │   ├── transform/
 │   │   ├── silver.py        # schema creation + upserts (bronze → silver)
 │   │   └── gold.py          # season-level aggregations (silver → gold)
-│   ├── analytics/
-│   │   └── app.py           # Dash dashboard (standings, xG charts)
 │   ├── orchestrator/
 │   │   ├── pipeline.py      # silver → gold runner
 │   │   ├── __init__.py      # full weekly run: scrape → silver → gold
@@ -120,6 +120,14 @@ ball-knowledge/
 │   └── utils/
 │       ├── db_engine.py       # DuckDB connection helpers
 │       └── logging_config.py  # loguru setup — console + rotating file sinks
+├── dashboard/                # Reflex app (app_name = "dashboard")
+│   ├── dashboard.py         # app + page layout, shared league/season filters
+│   ├── state.py             # Reflex state: filters, tab data, LLM state
+│   ├── views.py             # Overview / Team / Player / Assistant tab components
+│   ├── data.py              # read-only DuckDB queries over silver + gold
+│   └── llm.py               # Claude text-to-SQL with SELECT-only guard
+├── rxconfig.py               # Reflex config (theme, no Reflex-managed DB)
+├── reflex.lock/              # pinned frontend dependencies for Reflex
 ├── data/
 │   ├── bronze/
 │   │   ├── raw/             # scraped JSON (pending load)
@@ -146,7 +154,7 @@ Configure leagues, season, and run time in `src/orchestrator/config.json`:
 ```json
 {
   "leagues": ["EPL", "La_liga", "Bundesliga", "Serie_A", "Ligue_1", "RFPL"],
-  "season": 2025,
+  "season": 2026,
   "schedule_time": "08:00"
 }
 ```
@@ -184,10 +192,19 @@ uv run pipeline
 ### Dashboard
 
 ```bash
-uv run python -m src.analytics.app
+uv run reflex run
 ```
 
-Opens at `http://localhost:8050`. Filter by league and season — league standings with xG/xGA columns, xG vs goals scatter at team and player level, and top scorers ranked by goals with xG coloring.
+Run from the project root (where `rxconfig.py` lives). Opens at `http://localhost:3000`; the Reflex backend listens on `:8000`. The dashboard reads DuckDB read-only, so it can stay up while the pipeline runs.
+
+A shared league + season filter drives four tabs:
+
+| Tab | Contents |
+|---|---|
+| Overview | xG-adjusted league table (xGD, G−xG), attack-vs-defense quadrant (xG vs xGA), top scorers vs xG |
+| Team | Cumulative points vs cumulative xGD by match, full match log with per-match xG/xGA |
+| Player | League-wide finishing scatter (goals vs xG, ≥90 min), per-90 profile card, G+A vs xG+xA leaders |
+| Assistant | Plain-English questions → Claude-generated DuckDB `SELECT` → results (needs `ANTHROPIC_API_KEY`) |
 
 ## Logging
 

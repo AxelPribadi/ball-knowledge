@@ -24,3 +24,16 @@ def connect_pipeline() -> duckdb.DuckDBPyConnection:
     conn.execute(f"ATTACH '{SILVER_PATH}' AS silver (READ_ONLY)")
     conn.execute(f"ATTACH '{GOLD_PATH}' AS gold")
     return conn
+
+
+def connect_silver_ro() -> duckdb.DuckDBPyConnection:
+    """Open a read-only connection to the silver DuckDB file.
+
+    Read-only so a running dashboard never locks the file against the pipeline.
+    """
+    return duckdb.connect(SILVER_PATH, read_only=True)
+
+
+def connect_gold_ro() -> duckdb.DuckDBPyConnection:
+    """Open a read-only connection to the gold DuckDB file."""
+    return duckdb.connect(GOLD_PATH, read_only=True)
